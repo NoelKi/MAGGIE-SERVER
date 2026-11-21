@@ -101,6 +101,56 @@ SYS_ARM_TRAJ = 0x05
 SYS_ARM_FLIGHT = 0x06
 SYS_CAMERA = 0x07
 SYS_CAMERA_INFO = 0x08
+SYS_SD = 0x09  # Bordspeicher (SdLogger)
+SYS_BOOT = 0x0A  # Start-/Watchdog-Diagnose (boot_guard.hpp)
+
+# SYS/SD – Zustand des Bordspeichers (SdLogStatus / SdLogFail in sd_logger.hpp)
+SD_STATUS_NAMES = {
+    0: "keine Karte",
+    1: "legt Ordner an",
+    2: "aktiv",
+    3: "FEHLER",
+    4: "aus (Boot-Guard)",
+    5: "sammelt",
+}
+SD_FAIL_NAMES = {
+    0: None,
+    1: "Ordner anlegen",
+    2: "Datei öffnen",
+    3: "Schreiben",
+    4: "Sichern",
+    5: "Karte zu langsam",
+    6: "LIESMICH.TXT",
+}
+
+# SYS/BOOT – Stage aus boot_guard.hpp (wo der OBC beim Watchdog-Reset hing)
+BOOT_STAGE_NAMES = {
+    0: None,
+    1: "INIT_PERSIST",
+    2: "INIT_IMU",
+    3: "INIT_DOWNLINK",
+    4: "INIT_SD",
+    5: "INIT_MOTOR",
+    6: "INIT_FORCE",
+    7: "INIT_ARM",
+    8: "INIT_CAM",
+    9: "INIT_REXUS",
+    10: "INIT_STATE",
+    20: "LOOP_UPLINK",
+    21: "LOOP_ARM",
+    22: "LOOP_CAM",
+    23: "LOOP_STATE",
+    24: "LOOP_FLIGHT",
+    25: "LOOP_MOTOR",
+    26: "LOOP_FORCE",
+    27: "LOOP_IMU",
+    28: "LOOP_TELEMETRY",
+    29: "LOOP_CHECKPOINT",
+    30: "LOOP_SD",
+    31: "LOOP_SD_FORMAT",
+}
+# GUARD_OFF_* – fuer diesen Start abgeschaltete Subsysteme
+BOOT_DISABLED_NAMES = {0x01: "sd", 0x02: "imu", 0x04: "force", 0x08: "camera", 0x10: "arm"}
 
 # RunCam-Feature-Bits (GET_DEVICE_INFO), Belegung wie ArduPilot AP_RunCam.h
 CAM_FEATURE_NAMES = {
@@ -547,10 +597,29 @@ def _decode_force2(data: bytes, status2: int) -> dict:
     return out
 
 
+# SYS/STATE DATA[7] – Flugablauf (DL_FLIGHT_* in telemetry_hal.hpp)
+FLIGHT_HDRM_OPENING = 0x01
+FLIGHT_HDRM_OPEN = 0x02
+FLIGHT_HDRM_CLOSING = 0x04
+FLIGHT_ARM_STARTED = 0x08
+FLIGHT_ARM_DONE = 0x10
+FLIGHT_ARM_MOVING = 0x20
+FLIGHT_HDRM_BLIND = 0x40
+# SYS/STATE STATUS2 – was gerade laeuft (DL_LIVE_*)
+LIVE_ARM_LINK = 0x01
+LIVE_SD = 0x02
+LIVE_FLIGHT_SW = 0x04
+LIVE_MINIMAL = 0x08
+LIVE_CAM_SHIFT = 4
+
+
 def _decode_sys(data: bytes, status2: int) -> dict:
-    # DATA: [state(uint8) subsys(uint8) uptime_ms(uint32 BE) rexus(uint8) spare]
+    # DATA: [state(uint8) subsys(uint8) uptime_ms(uint32 BE) rexus(uint8) flight(uint8)]
+    # STATUS2 = DL_LIVE_* (Arm-Link, SD, Flug-Schalter, Minimalmodus, Kameras 1..4)
     state, subsys, uptime_ms = struct.unpack_from(">BBI", data)
     rexus = data[6] if len(data) > 6 else 0
+    flight = data[7] if len(data) > 7 else 0
+    cams = [bool(status2 & (1 << (LIVE_CAM_SHIFT + i))) for i in range(4)]
 
     raw_l0 = bool(rexus & REXUS_BIT_L0)
     raw_soe = bool(rexus & REXUS_BIT_SOE)
@@ -582,6 +651,24 @@ def _decode_sys(data: bytes, status2: int) -> dict:
         "l0_active": _asserted(raw_l0),
         "soe_active": _asserted(raw_soe),
         "sods_active": _asserted(raw_sods),
+        # Flugablauf
+        "hdrm_opening": bool(flight & FLIGHT_HDRM_OPENING),
+        "hdrm_open": bool(flight & FLIGHT_HDRM_OPEN),
+        "hdrm_closing": bool(flight & FLIGHT_HDRM_CLOSING),
+        "arm_traj_started": bool(flight & FLIGHT_ARM_STARTED),
+        "arm_traj_done": bool(flight & FLIGHT_ARM_DONE),
+        "arm_moving": bool(flight & FLIGHT_ARM_MOVING),
+        "hdrm_blind": bool(flight & FLIGHT_HDRM_BLIND),
+        # Was laeuft gerade
+        "arm_link_ok": bool(status2 & LIVE_ARM_LINK),
+        "sd_ok": bool(status2 & LIVE_SD),
+        "arm_flight_switch": bool(status2 & LIVE_FLIGHT_SW),
+        "minimal_mode": bool(status2 & LIVE_MINIMAL),
+        "cams_alive": sum(cams),
+        "cam1_ok": cams[0],
+        "cam2_ok": cams[1],
+        "cam3_ok": cams[2],
+        "cam4_ok": cams[3],
     }
 
 
@@ -819,6 +906,36 @@ def _decode_sys_camera_info(data: bytes, status2: int) -> dict:
     }
 
 
+def _decode_sys_sd(data: bytes, status2: int) -> dict:
+    # DATA: [status fail written_kb(uint32 BE) dropped(uint16 BE, gesaettigt)]
+    # STATUS1 = Fuellstand des RAM-Puffers in % (nicht an den Decoder durchgereicht)
+    status, fail, written_kb, dropped = struct.unpack_from(">BBIH", data)
+    return {
+        "sd_status": status,
+        "sd_status_name": SD_STATUS_NAMES.get(status, f"0x{status:02X}"),
+        "sd_active": status == 2,
+        "sd_fail": fail,
+        "sd_fail_name": SD_FAIL_NAMES.get(fail, f"0x{fail:02X}"),
+        "sd_written_mb": round(written_kb / 1024.0, 2),
+        "sd_dropped": dropped,
+    }
+
+
+def _decode_sys_boot(data: bytes, status2: int) -> dict:
+    # DATA: [boot_count(uint16 BE) resets culprit disabled minimal loop_max(uint16 BE, 0,1 ms)]
+    # STATUS2 = seit dem letzten SYS/BOOT verworfene Downlink-Frames
+    boot, resets, culprit, disabled, minimal, loop_max = struct.unpack_from(">HBBBBH", data)
+    return {
+        "boot_count": boot,
+        "boot_resets_in_row": resets,
+        "boot_culprit": BOOT_STAGE_NAMES.get(culprit, f"0x{culprit:02X}"),
+        "boot_disabled": ",".join(n for b, n in BOOT_DISABLED_NAMES.items() if disabled & b),
+        "boot_minimal_mode": bool(minimal),
+        "boot_loop_max_ms": round(loop_max / 10.0, 1),
+        "downlink_dropped_1s": status2,
+    }
+
+
 def _decode_sys_arm_traj(data: bytes, status2: int) -> dict:
     # DATA: [phase result node step(uint16 BE) max_err(uint16 BE, 0,01°) runs]
     phase, result, node, step, max_err, runs = struct.unpack_from(">BBBHHB", data)
@@ -849,6 +966,8 @@ register_message(SUBSYS_SYS, SYS_ARM_TRAJ, "sys", "arm_traj", "obc", _decode_sys
 register_message(SUBSYS_SYS, SYS_ARM_FLIGHT, "sys", "arm_flight", "obc", _decode_sys_arm_flight)
 register_message(SUBSYS_SYS, SYS_CAMERA, "sys", "camera", "obc", _decode_sys_camera)
 register_message(SUBSYS_SYS, SYS_CAMERA_INFO, "sys", "camera_info", "obc", _decode_sys_camera_info)
+register_message(SUBSYS_SYS, SYS_SD, "sys", "sd", "obc", _decode_sys_sd)
+register_message(SUBSYS_SYS, SYS_BOOT, "sys", "boot", "obc", _decode_sys_boot)
 
 # NEUEN WERT HINZUFÜGEN — dreimal etwas, sonst nichts. Kraftsensor 1 oben ist
 # das gelebte Beispiel:

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """
-MAGGIE – SD-Karte des OBC nach CSV
+MAGGIE – SD-Karte des OBC nach CSV  (NUR ALTES FORMAT)
 ==================================
+
+ALT: Seit 19.11.2026 schreibt der OBC selbst CSV-Dateien unter
+/MAGGIE/<Datum>/<Uhrzeit>_B<Boot>/ (siehe /MAGGIE/LIESMICH.TXT auf der Karte).
+Dieses Skript liest nur noch Karten mit dem alten Binaerformat (/Bxxxxx/Fxxxxx.BIN).
 
 Liest die Bordspeicher-Dateien des OBC (/Bxxxxx/Fxxxxx.BIN, siehe
 MAGGIE_OBC/include/storage/sd_logger.hpp) und schreibt je Messwert-Typ eine
