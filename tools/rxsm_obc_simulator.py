@@ -62,6 +62,7 @@ OP_MOTOR_OFF, OP_MOTOR_ON, OP_MOTOR_ZERO = 0x00, 0x01, 0x05
 OP_MOTOR_TURN, OP_MOTOR_GOTO = 0x06, 0x07
 OP_TEST_ENTER, OP_TEST_EXIT = 0x10, 0x11
 OP_FORCE_TARE = 0x20
+OP_TIME_SET_HI, OP_TIME_SET_LO = 0x14, 0x15
 
 # ── Motor (motor_hal.hpp) ───────────────────────────────────────────────────
 COUNTS_PER_REV = 4550
@@ -197,6 +198,19 @@ class ObcSimulator:
                 del self._rx[: start + 1]  # Fehlstart -> ein Byte weiter
 
     def _exec(self, opcode: int, arg: int) -> None:
+        if opcode == OP_TIME_SET_HI:
+            self._time_hi = arg & 0xFFFF
+            return
+        if opcode == OP_TIME_SET_LO:
+            hi = getattr(self, "_time_hi", None)
+            if hi is not None:
+                t = (hi << 16) | (arg & 0xFFFF)
+                if not getattr(self, "_time_seen", False):  # nur das erste Mal, kommt alle 30 s
+                    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t))
+                    print(f"[OBC] Uhrzeit per Uplink: {stamp}")
+                    self._time_seen = True
+                self._time_hi = None
+            return
         if opcode == OP_TEST_ENTER:
             if self.state == PRE_LAUNCH:
                 self._set_state(TEST)

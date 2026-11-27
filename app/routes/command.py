@@ -12,6 +12,7 @@ seriellen TC-Port (tc_uplink).
   POST /api/command/arm          — Roboterarm: Gelenk joggen, freigeben, stoppen …
   POST /api/command/test         — Bodentest-Zustand betreten/verlassen
   POST /api/command/camera       — Kamera: Aufnahme starten/stoppen, abfragen
+  (ohne Route) Uhrzeit            — app/services/time_sync.py, alle 30 s automatisch
   GET  /api/command/status       — TC-Uplink-Verbindungsstatus
   POST /api/command/connect      — TC-Port (neu)starten
   POST /api/command/disconnect   — TC-Port trennen
@@ -98,6 +99,12 @@ OPCODE_STATE_RESET = 0x12
 # Schwerelosigkeit misst. TEST betreten schaltet ihn im OBC wieder aus.
 OPCODE_ARM_FLIGHT_ENABLE = 0x13
 
+# Uhr des OBC stellen (UplinkOpcode::TIME_SET_HI/LO): ARG = obere bzw. untere
+# 16 Bit der Ortszeit in s seit 1970. Sendet app/services/time_sync.py von
+# selbst - beide Frames in EINEM RXSM-Telecommand (12 von 15 Nutzbytes).
+OPCODE_TIME_SET_HI = 0x14
+OPCODE_TIME_SET_LO = 0x15
+
 # Kamera (RunCam, camera_hal.hpp): ARG High-Byte = Kamera 1..4 (0 = alle),
 # Low-Byte = Aktion. Stopp fuehrt der OBC nur in PRE_LAUNCH/TEST aus.
 OPCODE_CAMERA = 0x40
@@ -157,6 +164,14 @@ def _build_payload(opcode: int, arg: int = 0) -> bytes:
     """Baut das 6-Byte-Command-Frame für die SDC-Nutzlast."""
     body = bytes([opcode & 0xFF, (arg >> 8) & 0xFF, arg & 0xFF])
     return bytes([UL_START]) + body + bytes([_crc8(body), UL_END])
+
+
+def build_time_payload(t: int) -> bytes:
+    """TIME_SET_HI + TIME_SET_LO (12 Bytes) für eine Uhrzeit t in s seit 1970."""
+    t &= 0xFFFFFFFF
+    return _build_payload(OPCODE_TIME_SET_HI, t >> 16) + _build_payload(
+        OPCODE_TIME_SET_LO, t & 0xFFFF
+    )
 
 
 class _BadRequest(Exception):

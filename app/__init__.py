@@ -54,6 +54,11 @@ def create_app():
 
         init_tc_uplink(app)
 
+        # Uhrzeit an den OBC (SD-Ordner beim SODS mit richtigem Datum)
+        from app.services.time_sync import start_time_sync
+
+        start_time_sync()
+
         # Watchdog: markiert den OBC als offline, wenn Pakete ausbleiben
         from app.services.obc_state import start_state_watchdog
 

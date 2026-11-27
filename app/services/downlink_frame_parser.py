@@ -112,6 +112,7 @@ SD_STATUS_NAMES = {
     3: "FEHLER",
     4: "aus (Boot-Guard)",
     5: "sammelt",
+    6: "bereit (zeichnet ab SODS auf)",
 }
 SD_FAIL_NAMES = {
     0: None,
