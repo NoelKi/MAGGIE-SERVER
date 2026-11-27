@@ -8,9 +8,12 @@ Stromausfall auf 2019-01-01 - deshalb stellt der Server sie über den Uplink,
 solange es ihn gibt (bis LO).
 
 Ein Daemon-Thread sendet die Ortszeit der Bodenstation (wie der Teensy Loader
-beim Flashen) sofort, sobald der TC-Port offen ist, und danach alle
-TIME_SYNC_S Sekunden - immer kurz nach einem Sekundenwechsel, damit der
-abgeschnittene Bruchteil klein bleibt. Kein 'command:ack' an die GUI (das wäre
+beim Flashen) sofort, sobald der TC-Port offen ist, danach alle TIME_SYNC_S
+Sekunden und SOFORT, wenn der Downlink einen Neustart des OBC zeigt (Laufzeit
+in SYS/STATE springt zurück, note_obc_uptime). Nach einem Stromausfall steht
+die Teensy-Uhr auf 2019 - der OBC wartet bis zu 5 s mit dem SD-Ordner auf
+diese Uhrzeit (SD_CLOCK_WAIT_MS). Gesendet wird immer kurz nach einem
+Sekundenwechsel, damit der abgeschnittene Bruchteil klein bleibt. Kein 'command:ack' an die GUI (das wäre
 alle 30 s eine Meldung); Fehler nur ins Server-Log.
 
 Der OBC nimmt die Zeit in PRE_LAUNCH, TEST und ARMED an und stellt seine Uhr nur,
@@ -35,6 +38,16 @@ log = logging.getLogger(__name__)
 TIME_SYNC_S = int(os.getenv("TIME_SYNC_S", "30"))
 
 _thread: threading.Thread | None = None
+_reboot = threading.Event()  # OBC neu gestartet -> sofort senden
+_last_uptime_s: float | None = None
+
+
+def note_obc_uptime(uptime_s: float) -> None:
+    """Laufzeit aus SYS/STATE (serial_listener). Springt sie zurück: OBC neu gestartet."""
+    global _last_uptime_s
+    if _last_uptime_s is None or uptime_s + 1.0 < _last_uptime_s:
+        _reboot.set()
+    _last_uptime_s = uptime_s
 
 
 def local_unix_time(now: float | None = None) -> int:
@@ -56,7 +69,10 @@ def _loop() -> None:
         # Bis kurz nach dem nächsten Sekundenwechsel schlafen.
         time.sleep(1.0 - (time.time() % 1.0) + 0.02)
         connected = tc.is_running()
-        due = connected and (not was_connected or time.monotonic() - last_sent >= TIME_SYNC_S - 0.5)
+        reboot = _reboot.is_set()
+        due = connected and (
+            reboot or not was_connected or time.monotonic() - last_sent >= TIME_SYNC_S - 0.5
+        )
         was_connected = connected
         if not due:
             continue
@@ -66,6 +82,9 @@ def _loop() -> None:
             log.debug("Uhrzeit an OBC nicht gesendet: %s", exc)
             continue
         last_sent = time.monotonic()
+        if reboot:
+            _reboot.clear()
+            log.info("OBC-Neustart erkannt - Uhrzeit sofort gesendet")
         log.debug("Uhrzeit an OBC gesendet: %s", time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)))
 
 

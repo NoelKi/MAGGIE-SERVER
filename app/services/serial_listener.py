@@ -271,6 +271,11 @@ class SerialDownlink:
 
         # Jedes Frame hält den OBC online; SYS/STATE liefert den Missionszustand.
         state_name = frame.fields.get("state_name") if frame.subsystem_name == "sys" else None
+        if state_name is not None and "uptime_s" in frame.fields:
+            # Neustart erkennen -> Uhrzeit sofort an den OBC (time_sync.py)
+            from app.services.time_sync import note_obc_uptime
+
+            note_obc_uptime(frame.fields["uptime_s"])
         if obc_state.note_downlink(state_name):
             emit_state()
 
