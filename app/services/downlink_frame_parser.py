@@ -113,6 +113,7 @@ SD_STATUS_NAMES = {
     4: "aus (Boot-Guard)",
     5: "sammelt",
     6: "bereit (zeichnet ab SODS auf)",
+    7: "abgeschlossen (LO + 500 s, Dateien zu)",
 }
 SD_FAIL_NAMES = {
     0: None,
